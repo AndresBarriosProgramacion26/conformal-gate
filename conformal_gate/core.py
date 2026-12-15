@@ -1,0 +1,326 @@
+"""Split-conformal abstention gate.
+
+Method: least-ambiguous-classifier (LAC) split conformal prediction
+(Sadinle, Lei & Wasserman, 2019). Nonconformity of a calibration record
+is ``1 - p(true label)``. The gate threshold is the finite-sample
+corrected ``1 - alpha`` quantile of those scores; at decision time the
+prediction set is every label with ``p(label) >= 1 - qhat``. The gate
+emits only when that set is a singleton (in score mode: only when it is
+exactly ``{correct}``) and abstains otherwise.
+
+Guarantee, stated exactly: if calibration and future records are
+exchangeable (same distribution, no shift), then marginally
+``P(true label in prediction set) >= 1 - alpha``, and therefore
+``P(emit a wrong answer) <= alpha`` over all inputs. It is NOT a bound
+on the error rate among emitted answers only, and distribution shift
+voids it. ``check_shift`` exists to warn about the second part; it is a
+heuristic, not a guarantee.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+
+SCORE_LABELS = ("correct", "incorrect")
+
+
+def _validate_prob(value, what="probability"):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{what} must be a number, got {value!r}")
+    if math.isnan(value) or not 0.0 <= value <= 1.0:
+        raise ValueError(f"{what} must be in [0, 1], got {value!r}")
+    return float(value)
+
+
+def normalize_record(record, *, require_label=True):
+    """Return (mode, probs dict, true label or None) for one record.
+
+    Score mode:  {"score": p_answer_is_correct, "correct": bool}
+    Probs mode:  {"probs": {"A": 0.7, "B": 0.3}, "label": "A"}
+    Unlabelled records (for decide / shift checks) may omit the label.
+    """
+    if not isinstance(record, dict):
+        raise ValueError(f"record must be an object, got {record!r}")
+    if "score" in record:
+        score = _validate_prob(record["score"], "score")
+        probs = {"correct": score, "incorrect": 1.0 - score}
+        label = None
+        if "correct" in record:
+            if not isinstance(record["correct"], bool):
+                raise ValueError(f"'correct' must be true/false, got {record['correct']!r}")
+            label = "correct" if record["correct"] else "incorrect"
+        elif require_label:
+            raise ValueError("labelled score record needs 'correct': true/false")
+        return "score", probs, label
+    if "probs" in record:
+        raw = record["probs"]
+        if not isinstance(raw, dict) or not raw:
+            raise ValueError("'probs' must be a non-empty object of label -> probability")
+        probs = {}
+        for k, v in raw.items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v) or v < 0:
+                raise ValueError(f"probs[{k!r}] must be a non-negative number, got {v!r}")
+            probs[str(k)] = float(v)
+        total = sum(probs.values())
+        if total <= 0:
+            raise ValueError("'probs' must not sum to zero")
+        # Tolerate unnormalised scores by normalising; the conformal
+        # argument only needs the same transform at calibration and
+        # decision time, which this function guarantees.
+        probs = {k: v / total for k, v in probs.items()}
+        label = record.get("label")
+        if label is not None:
+            label = str(label)
+            if label not in probs:
+                raise ValueError(f"label {label!r} not present in probs {sorted(probs)}")
+        elif require_label:
+            raise ValueError("labelled probs record needs 'label'")
+        return "probs", probs, label
+    raise ValueError("record needs either 'score' or 'probs'")
+
+
+def conformal_quantile(nonconformity, alpha):
+    """Finite-sample corrected quantile; math.inf if n is too small."""
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be in (0, 1), got {alpha!r}")
+    scores = sorted(nonconformity)
+    n = len(scores)
+    if n == 0:
+        raise ValueError("calibration set is empty")
+    rank = math.ceil((n + 1) * (1.0 - alpha))  # 1-based rank
+    if rank > n:
+        return math.inf
+    return scores[rank - 1]
+
+
+def _quantiles(values, points=101):
+    ordered = sorted(values)
+    out = []
+    for i in range(points):
+        pos = (len(ordered) - 1) * i / (points - 1)
+        lo, hi = math.floor(pos), math.ceil(pos)
+        out.append(ordered[lo] if lo == hi else ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo))
+    return out
+
+
+@dataclass
+class Gate:
+    alpha: float
+    n_calibration: int
+    qhat: float  # may be math.inf when calibration is too small for alpha
+    mode: str  # "score" or "probs"
+    labels: list
+    calibration_top_prob_mean: float
+    calibration_top_prob_quantiles: list  # 101 points, 0%..100%
+    calibration_stats: dict = field(default_factory=dict)
+    warnings: list = field(default_factory=list)
+
+    @property
+    def tau(self):
+        """Minimum probability for a label to enter the prediction set."""
+        return 1.0 - self.qhat  # -inf when qhat is inf: everything enters
+
+    def prediction_set(self, probs):
+        return [label for label, p in sorted(probs.items(), key=lambda kv: -kv[1]) if p >= self.tau]
+
+    def decide_record(self, record):
+        mode, probs, _ = normalize_record(record, require_label=False)
+        if mode != self.mode:
+            raise ValueError(f"gate was calibrated in {self.mode!r} mode, record is {mode!r} mode")
+        pset = self.prediction_set(probs)
+        top_label, top_prob = max(probs.items(), key=lambda kv: kv[1])
+        if self.mode == "score":
+            emit = pset == ["correct"]
+            emitted = "correct" if emit else None
+        else:
+            emit = len(pset) == 1
+            emitted = pset[0] if emit else None
+        if emit:
+            reason = f"prediction set is a singleton at alpha={self.alpha}"
+        elif not pset:
+            reason = "prediction set is empty: no label clears the conformal threshold"
+        elif self.mode == "score" and pset == ["incorrect"]:
+            reason = "prediction set is {incorrect}: the answer is confidently wrong"
+        else:
+            reason = f"prediction set has {len(pset)} labels: not confident enough to emit one"
+        return {
+            "decision": "emit" if emit else "abstain",
+            "emitted_label": emitted,
+            "prediction_set": pset,
+            "top_label": top_label,
+            "top_prob": round(top_prob, 6),
+            "tau": None if math.isinf(self.qhat) else round(self.tau, 6),
+            "alpha": self.alpha,
+            "reason": reason,
+        }
+
+    def evaluate(self, records):
+        """Empirical metrics on labelled records (not the guarantee)."""
+        records = list(records)
+        if not records:
+            raise ValueError("evaluation set is empty")
+        covered = emitted = emitted_wrong = set_size_total = 0
+        for record in records:
+            mode, probs, label = normalize_record(record)
+            if mode != self.mode:
+                raise ValueError(f"gate was calibrated in {self.mode!r} mode, record is {mode!r} mode")
+            decision = self.decide_record(record)
+            pset = decision["prediction_set"]
+            set_size_total += len(pset)
+            covered += label in pset
+            if decision["decision"] == "emit":
+                emitted += 1
+                emitted_wrong += decision["emitted_label"] != label
+        n = len(records)
+        return {
+            "n": n,
+            "alpha": self.alpha,
+            "coverage": round(covered / n, 6),
+            "emit_rate": round(emitted / n, 6),
+            "abstain_rate": round(1.0 - emitted / n, 6),
+            "selective_error": round(emitted_wrong / emitted, 6) if emitted else None,
+            "marginal_emitted_error": round(emitted_wrong / n, 6),
+            "mean_prediction_set_size": round(set_size_total / n, 6),
+        }
+
+    def check_shift(self, records, ks_threshold=0.2, mean_shift_threshold=0.15):
+        """Heuristic warning that live scores no longer look like calibration.
+
+        Compares the distribution of top-label probabilities against the
+        calibration quantiles (approximate two-sample KS statistic).
+        A warning means the conformal guarantee should not be trusted
+        until recalibration; no warning is not proof of no shift.
+        """
+        top_probs = []
+        for record in records:
+            mode, probs, _ = normalize_record(record, require_label=False)
+            if mode != self.mode:
+                raise ValueError(f"gate was calibrated in {self.mode!r} mode, record is {mode!r} mode")
+            top_probs.append(max(probs.values()))
+        if not top_probs:
+            raise ValueError("shift-check set is empty")
+        live = sorted(top_probs)
+        cal = self.calibration_top_prob_quantiles
+        ks = 0.0
+        for i, value in enumerate(live):
+            live_cdf = (i + 1) / len(live)
+            cal_cdf = sum(1 for q in cal if q <= value) / len(cal)
+            ks = max(ks, abs(live_cdf - cal_cdf))
+        live_mean = sum(live) / len(live)
+        mean_shift = abs(live_mean - self.calibration_top_prob_mean)
+        warning = ks > ks_threshold or mean_shift > mean_shift_threshold
+        return {
+            "n": len(live),
+            "ks_statistic_approx": round(ks, 6),
+            "ks_threshold": ks_threshold,
+            "calibration_top_prob_mean": round(self.calibration_top_prob_mean, 6),
+            "live_top_prob_mean": round(live_mean, 6),
+            "mean_shift": round(mean_shift, 6),
+            "mean_shift_threshold": mean_shift_threshold,
+            "warning": warning,
+            "message": (
+                "live scores differ from calibration: recalibrate before trusting the guarantee"
+                if warning
+                else "no shift detected by this heuristic (not proof of exchangeability)"
+            ),
+        }
+
+    def to_dict(self):
+        return {
+            "format": "conformal-gate/1",
+            "alpha": self.alpha,
+            "n_calibration": self.n_calibration,
+            "qhat": None if math.isinf(self.qhat) else self.qhat,
+            "tau": None if math.isinf(self.qhat) else self.tau,
+            "mode": self.mode,
+            "labels": self.labels,
+            "calibration_top_prob_mean": self.calibration_top_prob_mean,
+            "calibration_top_prob_quantiles": self.calibration_top_prob_quantiles,
+            "calibration_stats": self.calibration_stats,
+            "warnings": self.warnings,
+        }
+
+    @classmethod
+    def from_dict(cls, data):
+        if data.get("format") != "conformal-gate/1":
+            raise ValueError(f"unknown gate format: {data.get('format')!r}")
+        return cls(
+            alpha=data["alpha"],
+            n_calibration=data["n_calibration"],
+            qhat=math.inf if data["qhat"] is None else data["qhat"],
+            mode=data["mode"],
+            labels=data["labels"],
+            calibration_top_prob_mean=data["calibration_top_prob_mean"],
+            calibration_top_prob_quantiles=data["calibration_top_prob_quantiles"],
+            calibration_stats=data.get("calibration_stats", {}),
+            warnings=data.get("warnings", []),
+        )
+
+    def save(self, path):
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(self.to_dict(), fh, indent=2, sort_keys=True)
+            fh.write("\n")
+
+    @classmethod
+    def load(cls, path):
+        with open(path, encoding="utf-8") as fh:
+            return cls.from_dict(json.load(fh))
+
+
+def calibrate(records, alpha=0.1):
+    """Build a Gate from labelled calibration records."""
+    records = list(records)
+    if not records:
+        raise ValueError("calibration set is empty")
+    modes, labels, nonconformity, top_probs = set(), set(), [], []
+    for record in records:
+        mode, probs, label = normalize_record(record)
+        modes.add(mode)
+        labels.update(probs)
+        nonconformity.append(1.0 - probs[label])
+        top_probs.append(max(probs.values()))
+    if len(modes) != 1:
+        raise ValueError("calibration records mix 'score' and 'probs' modes; pick one")
+    mode = modes.pop()
+    qhat = conformal_quantile(nonconformity, alpha)
+    warnings = []
+    min_n_for_alpha = math.ceil(1.0 / alpha) - 1
+    if math.isinf(qhat):
+        warnings.append(
+            f"n={len(records)} is too small for alpha={alpha} (need at least "
+            f"{min_n_for_alpha} for a finite threshold): gate will always abstain"
+        )
+    elif len(records) < 100:
+        warnings.append(
+            f"n={len(records)} calibration records: threshold is valid but coarse; "
+            "a few hundred records give a much stabler emit rate"
+        )
+    gate = Gate(
+        alpha=alpha,
+        n_calibration=len(records),
+        qhat=qhat,
+        mode=mode,
+        labels=sorted(labels),
+        calibration_top_prob_mean=sum(top_probs) / len(top_probs),
+        calibration_top_prob_quantiles=_quantiles(top_probs),
+        warnings=warnings,
+    )
+    # In-sample stats, labelled as such wherever they are shown.
+    gate.calibration_stats = gate.evaluate(records)
+    return gate
+
+
+def load_records(path):
+    """Load JSONL (one object per line) or a JSON array of objects."""
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read().strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        data = json.loads(text)
+        if not isinstance(data, list):
+            raise ValueError("JSON input must be an array of record objects")
+        return data
+    return [json.loads(line) for line in text.splitlines() if line.strip()]

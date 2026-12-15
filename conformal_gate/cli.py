@@ -1,0 +1,100 @@
+"""Command line interface.
+
+Exit codes: 0 = emit / checks pass, 2 = abstain / check failed
+(usable as a CI gate), 1 = usage or input error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .core import Gate, calibrate, load_records
+from .demo import main as demo_main
+
+
+def _print(payload, as_json):
+    if as_json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        for key, value in payload.items():
+            print(f"{key}: {value}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="conformal-gate", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("demo", help="run the simulated-judge demo")
+
+    p = sub.add_parser("calibrate", help="build a gate from labelled JSONL records")
+    p.add_argument("input", help="JSONL/JSON calibration records")
+    p.add_argument("--alpha", type=float, default=0.1, help="target miscoverage (default 0.1)")
+    p.add_argument("--out", required=True, help="where to write the gate JSON")
+
+    p = sub.add_parser("decide", help="emit or abstain on one record (exit 0 emit, 2 abstain)")
+    p.add_argument("--gate", required=True)
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--score", type=float, help="P(answer is correct), score mode")
+    group.add_argument("--probs", help='JSON object of label -> probability, probs mode')
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("evaluate", help="empirical coverage / emit / selective error on labelled records")
+    p.add_argument("--gate", required=True)
+    p.add_argument("--input", required=True)
+    p.add_argument("--min-coverage", type=float, help="exit 2 if empirical coverage is below this")
+    p.add_argument("--max-selective-error", type=float, help="exit 2 if selective error exceeds this")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("check-shift", help="warn if live scores drifted from calibration (exit 2 on warning)")
+    p.add_argument("--gate", required=True)
+    p.add_argument("--input", required=True, help="JSONL/JSON unlabelled live records")
+    p.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "demo":
+            return demo_main()
+        if args.command == "calibrate":
+            gate = calibrate(load_records(args.input), alpha=args.alpha)
+            gate.save(args.out)
+            payload = gate.to_dict()
+            payload["calibration_stats_in_sample"] = payload.pop("calibration_stats")
+            _print(payload, as_json=True)
+            return 0
+        gate = Gate.load(args.gate)
+        if args.command == "decide":
+            record = {"score": args.score} if args.score is not None else {"probs": json.loads(args.probs)}
+            decision = gate.decide_record(record)
+            _print(decision, args.json)
+            return 0 if decision["decision"] == "emit" else 2
+        if args.command == "evaluate":
+            stats = gate.evaluate(load_records(args.input))
+            _print(stats, args.json)
+            if args.min_coverage is not None and stats["coverage"] < args.min_coverage:
+                print(f"FAIL: coverage {stats['coverage']} < {args.min_coverage}", file=sys.stderr)
+                return 2
+            if (
+                args.max_selective_error is not None
+                and stats["selective_error"] is not None
+                and stats["selective_error"] > args.max_selective_error
+            ):
+                print(
+                    f"FAIL: selective_error {stats['selective_error']} > {args.max_selective_error}",
+                    file=sys.stderr,
+                )
+                return 2
+            return 0
+        if args.command == "check-shift":
+            result = gate.check_shift(load_records(args.input))
+            _print(result, args.json)
+            return 2 if result["warning"] else 0
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

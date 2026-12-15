@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "conformal-gate"
+version = "0.1.0"
+description = "Emit/abstain gate for LLM answers and judge verdicts, calibrated by split conformal prediction at your chosen alpha"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Aniket Kumar Tikariha" }]
+keywords = ["conformal-prediction", "abstention", "selective-prediction", "llm-as-judge", "uncertainty"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.scripts]
+conformal-gate = "conformal_gate.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/aniketatgithub/conformal-gate"
+
+[tool.setuptools]
+packages = ["conformal_gate"]

@@ -24,10 +24,13 @@ def simulated_judge_records(n, seed, a=8.0, b=2.0):
     return records
 
 
-def main(as_json=False):
-    alpha = 0.10
-    calibration = simulated_judge_records(400, seed=7)
-    held_out = simulated_judge_records(400, seed=8)
+def main(as_json=False, *, alpha=0.1, seed=7, n=400):
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"--alpha must be in (0, 1), got {alpha!r}")
+    if n < 1:
+        raise ValueError("--n must be at least 1")
+    calibration = simulated_judge_records(n, seed=seed)
+    held_out = simulated_judge_records(n, seed=seed + 1)
     gate = calibrate(calibration, alpha=alpha)
     stats = gate.evaluate(held_out)
 
@@ -49,10 +52,12 @@ def main(as_json=False):
     for score in (0.97, 0.72, 0.41):
         d = gate.decide_record({"score": score})
         print(f"  score={score:.2f} -> {d['decision']:7s} set={d['prediction_set']}")
+    error = stats["selective_error"]
+    selective = "n/a" if error is None else f"{error:.3f}"
     print(
         f"held-out simulated n={stats['n']}: coverage={stats['coverage']:.3f} "
         f"(target >= {1 - alpha:.2f}), emit_rate={stats['emit_rate']:.3f}, "
-        f"selective_error={stats['selective_error']:.3f}, "
+        f"selective_error={selective}, "
         f"marginal_emitted_error={stats['marginal_emitted_error']:.3f} (bound: alpha={alpha})"
     )
     shifted = simulated_judge_records(200, seed=9, a=2.0, b=5.0)

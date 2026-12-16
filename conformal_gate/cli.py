@@ -65,7 +65,7 @@ def main(argv=None):
         help="exit 2 naming every label whose empirical coverage is below this "
         "(marginal coverage can hide an under-covered label)",
     )
-    p.add_argument("--max-selective-error", type=float, help="exit 2 if selective error exceeds this")
+    p.add_argument("--max-selective-error", type=float, help="exit 2 if selective error exceeds this or no records emit")
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("check-shift", help="warn if live scores drifted from calibration (exit 2 on warning)")
@@ -159,14 +159,15 @@ def main(argv=None):
                             f"label {label!r} coverage {bucket['coverage']} "
                             f"< {args.min_per_label_coverage} (n={bucket['n']})"
                         )
-            if (
-                args.max_selective_error is not None
-                and stats["selective_error"] is not None
-                and stats["selective_error"] > args.max_selective_error
-            ):
-                failures.append(
-                    f"selective_error {stats['selective_error']} > {args.max_selective_error}"
-                )
+            if args.max_selective_error is not None:
+                if stats["selective_error"] is None:
+                    failures.append(
+                        f"selective_error undefined (0 emitted of {stats['n']})"
+                    )
+                elif stats["selective_error"] > args.max_selective_error:
+                    failures.append(
+                        f"selective_error {stats['selective_error']} > {args.max_selective_error}"
+                    )
             for failure in failures:
                 print(f"FAIL: {failure}", file=sys.stderr)
             return 2 if failures else 0

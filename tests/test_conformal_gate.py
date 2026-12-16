@@ -659,6 +659,40 @@ class DemoCLITests(unittest.TestCase):
             json.loads(result.stdout)
         self.assertEqual(result.stderr, "")
 
+    def _run_demo(self, *args):
+        return subprocess.run(
+            [sys.executable, "-m", "conformal_gate", "demo", *args],
+            cwd=os.path.join(os.path.dirname(__file__), ".."),
+            capture_output=True, text=True,
+        )
+
+    def test_demo_custom_parameters(self):
+        args = ("--alpha", "0.2", "--seed", "31", "--n", "70", "--json")
+        result = self._run_demo(*args)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        payload = json.loads(result.stdout)
+        expected = calibrate(simulated_judge_records(70, seed=31), alpha=0.2).evaluate(
+            simulated_judge_records(70, seed=32)
+        )
+        self.assertEqual(payload["alpha"], 0.2)
+        self.assertEqual(payload["n"], 70)
+        for key in ("coverage", "emit_rate", "selective_error", "marginal_emitted_error"):
+            self.assertEqual(payload[key], expected[key])
+        self.assertEqual(result.stdout, self._run_demo(*args).stdout)
+
+    def test_demo_small_split_without_emissions(self):
+        result = self._run_demo("--n", "1")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertIn("selective_error=n/a", result.stdout)
+
+    def test_demo_invalid_parameters(self):
+        for flag, value in (("--alpha", "nan"), ("--alpha", "1"), ("--n", "0")):
+            with self.subTest(flag=flag, value=value):
+                result = self._run_demo(flag, value)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(flag, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

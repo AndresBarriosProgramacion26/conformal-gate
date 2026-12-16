@@ -28,8 +28,8 @@ def main(argv=None):
 
     sub.add_parser("demo", help="run the simulated-judge demo")
 
-    p = sub.add_parser("calibrate", help="build a gate from labelled JSONL records")
-    p.add_argument("input", help="JSONL/JSON calibration records")
+    p = sub.add_parser("calibrate", help="build a gate from labelled records (JSONL/JSON/CSV)")
+    p.add_argument("input", help="JSONL/JSON/CSV calibration records")
     p.add_argument("--alpha", type=float, default=0.1, help="target miscoverage (default 0.1)")
     p.add_argument("--out", required=True, help="where to write the gate JSON")
 
@@ -49,11 +49,11 @@ def main(argv=None):
 
     p = sub.add_parser("check-shift", help="warn if live scores drifted from calibration (exit 2 on warning)")
     p.add_argument("--gate", required=True)
-    p.add_argument("--input", required=True, help="JSONL/JSON unlabelled live records")
+    p.add_argument("--input", required=True, help="JSONL/JSON/CSV unlabelled live records")
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("sweep", help="risk/coverage curve over alpha, for choosing alpha")
-    p.add_argument("--calibration", required=True, help="JSONL/JSON labelled calibration records")
+    p.add_argument("--calibration", required=True, help="JSONL/JSON/CSV labelled calibration records")
     p.add_argument("--input", help="held-out labelled records (default: calibration set, flagged in-sample)")
     p.add_argument("--alphas", help="comma-separated alphas (default 0.01,0.02,0.05,0.1,0.15,0.2,0.3)")
     p.add_argument("--json", action="store_true")

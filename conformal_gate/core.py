@@ -19,8 +19,10 @@ heuristic, not a guarantee.
 
 from __future__ import annotations
 
+import csv
 import json
 import math
+import os
 from dataclasses import dataclass, field
 
 SCORE_LABELS = ("correct", "incorrect")
@@ -357,8 +359,98 @@ def sweep_alphas(calibration_records, evaluation_records=None, alphas=DEFAULT_SW
     return rows
 
 
+_CSV_TRUE = {"true", "1"}
+_CSV_FALSE = {"false", "0"}
+
+
+def _csv_number(value, what, line):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"line {line}: {what} must be a number, got {value!r}") from None
+    if math.isnan(number) or math.isinf(number):
+        raise ValueError(f"line {line}: {what} must be finite, got {value!r}")
+    return number
+
+
+def _load_csv_records(fh):
+    reader = csv.DictReader(fh)
+    if reader.fieldnames is None:
+        return []
+    headers = [(name or "").strip() for name in reader.fieldnames]
+    if not any(headers):
+        raise ValueError("line 1: CSV header row is empty")
+    if len(set(headers)) != len(headers):
+        raise ValueError(f"line 1: duplicate CSV columns in {headers}")
+    prob_columns = [(h, h[2:].strip()) for h in headers if h.startswith("p_")]
+    if "score" in headers and prob_columns:
+        raise ValueError("line 1: CSV mixes 'score' mode with 'p_<label>' columns; pick one")
+    if "score" not in headers and not prob_columns:
+        raise ValueError(
+            "line 1: CSV needs either 'score' (+ 'correct') columns or "
+            "'label' + one 'p_<label>' column per label"
+        )
+    if prob_columns and any(not label for _, label in prob_columns):
+        raise ValueError("line 1: 'p_' column with an empty label")
+    if len({label for _, label in prob_columns}) != len(prob_columns):
+        raise ValueError("line 1: duplicate 'p_<label>' labels after trimming whitespace")
+    # DictReader keys rows by the raw header names; re-key by trimmed ones.
+    raw_to_trimmed = dict(zip(reader.fieldnames, headers))
+    records = []
+    for raw_row in reader:
+        line = reader.line_num
+        if raw_row.get(None):
+            raise ValueError(f"line {line}: row has more fields than the header")
+        row = {raw_to_trimmed[k]: (v.strip() if isinstance(v, str) else v) for k, v in raw_row.items()}
+        if any(v is None for v in row.values()):
+            raise ValueError(f"line {line}: row has fewer fields than the header")
+        if "score" in headers:
+            score = _csv_number(row.get("score"), "score", line)
+            if not 0.0 <= score <= 1.0:
+                raise ValueError(f"line {line}: score must be in [0, 1], got {row.get('score')!r}")
+            record = {"score": score}
+            correct = (row.get("correct") or "").lower()
+            if correct in _CSV_TRUE:
+                record["correct"] = True
+            elif correct in _CSV_FALSE:
+                record["correct"] = False
+            elif correct:
+                raise ValueError(
+                    f"line {line}: 'correct' must be true/false/1/0, got {row.get('correct')!r}"
+                )
+            # Empty/absent 'correct' = unlabelled record (decide/check-shift).
+        else:
+            probs = {}
+            for column, label in prob_columns:
+                value = _csv_number(row.get(column), column, line)
+                if value < 0:
+                    raise ValueError(f"line {line}: {column} must be non-negative, got {row.get(column)!r}")
+                probs[label] = value
+            if sum(probs.values()) <= 0:
+                raise ValueError(f"line {line}: 'p_<label>' values must not sum to zero")
+            record = {"probs": probs}
+            label = row.get("label") or ""
+            if label:
+                if label not in probs:
+                    raise ValueError(f"line {line}: label {label!r} has no 'p_{label}' column")
+                record["label"] = label
+        records.append(record)
+    return records
+
+
 def load_records(path):
-    """Load JSONL (one object per line) or a JSON array of objects."""
+    """Load records from JSONL, a JSON array, or CSV (``.csv`` suffix).
+
+    CSV needs a header row. Score mode: ``score,correct`` columns
+    (``correct`` accepts true/false/1/0, case-insensitive; empty means
+    unlabelled). Probs mode: a ``label`` column plus one ``p_<label>``
+    column per label (empty label means unlabelled). Extra columns
+    (ids, timestamps) are ignored. Malformed rows raise with the line
+    number; they are never silently skipped.
+    """
+    if os.path.splitext(str(path))[1].lower() == ".csv":
+        with open(path, encoding="utf-8-sig", newline="") as fh:
+            return _load_csv_records(fh)
     with open(path, encoding="utf-8") as fh:
         text = fh.read().strip()
     if not text:

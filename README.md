@@ -43,7 +43,8 @@ saying which error rate is bounded is selling you the wrong number.
 
 ## Use it on your own scores
 
-Calibration records are JSONL, in either of two modes:
+Calibration records are JSONL or CSV (`.csv` suffix), in either of
+two modes:
 
 ```jsonl
 {"score": 0.93, "correct": true}
@@ -53,6 +54,20 @@ Calibration records are JSONL, in either of two modes:
 ```jsonl
 {"probs": {"A": 0.7, "B": 0.3}, "label": "A"}
 ```
+
+```csv
+score,correct
+0.93,true
+0.61,false
+```
+
+CSV needs a header row: `score,correct` for score mode (`correct`
+accepts true/false/1/0, case-insensitive; empty = unlabelled, for
+`decide`/`check-shift` inputs), or a `label` column plus one
+`p_<label>` column per label for probs mode. Extra columns (ids,
+timestamps) are ignored; malformed rows fail with the line number
+instead of being silently skipped. Every CLI command that takes
+records accepts either format.
 
 Score mode is for a judge/verifier that outputs P(answer is correct);
 probs mode is for a classifier or pairwise judge with per-label
@@ -144,11 +159,13 @@ any of those authors.
 python -m unittest discover -s tests
 ```
 
-32 deterministic tests, stdlib only: quantile rank math (including the
+38 deterministic tests, stdlib only: quantile rank math (including the
 too-small-calibration infinite threshold), emit/abstain in both modes
 with paired safe controls, hand-checked evaluation metrics, held-out
 coverage tracking alpha on seeded simulated data, shift warning firing
-and not firing, gate JSON round-trip, alpha-sweep monotonicity and in-sample flagging, CLI exit codes, demo smoke test.
+and not firing, gate JSON round-trip, alpha-sweep monotonicity and
+in-sample flagging, CSV loading in both modes with line-numbered
+malformed-row errors, CLI exit codes, demo smoke test.
 CI runs Python 3.10-3.13 plus the demo.
 
 ## Related

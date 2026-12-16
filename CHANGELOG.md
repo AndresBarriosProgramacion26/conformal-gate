@@ -3,6 +3,18 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- CSV record input (`load_records` and therefore every CLI command):
+  header row required; score mode `score,correct` (`correct` accepts
+  true/false/1/0, case-insensitive; empty = unlabelled), probs mode
+  `label` plus one `p_<label>` column per label. Extra columns are
+  ignored; malformed rows raise with the line number, never silently
+  skipped. Stdlib `csv` only.
+- 6 new tests (38 total): both CSV modes, unlabelled rows, malformed
+  rows/headers with line numbers, BOM, CLI calibrate from CSV.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

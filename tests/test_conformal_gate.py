@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from conformal_gate import Gate, calibrate, conformal_quantile, sweep_alphas  # noqa: E402
+from conformal_gate import Gate, calibrate, conformal_quantile, load_records, sweep_alphas  # noqa: E402
 from conformal_gate.cli import main as cli_main  # noqa: E402
 from conformal_gate.demo import simulated_judge_records  # noqa: E402
 
@@ -237,6 +237,83 @@ class SweepTests(unittest.TestCase):
                 cli_main(["sweep", "--calibration", cal, "--input", held, "--alphas", "0.05,0.1"]), 0
             )
             self.assertEqual(cli_main(["sweep", "--calibration", cal, "--json"]), 0)
+
+
+class CsvTests(unittest.TestCase):
+    def load(self, text, name="records.csv"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return load_records(path)
+
+    def test_score_mode_variants_and_unlabelled(self):
+        records = self.load(
+            "id,score,correct\n1,0.93,TRUE\n2,0.61,false\n3,0.5,1\n4,0.4,0\n5,0.97,\n"
+        )
+        self.assertEqual(
+            records,
+            [
+                {"score": 0.93, "correct": True},
+                {"score": 0.61, "correct": False},
+                {"score": 0.5, "correct": True},
+                {"score": 0.4, "correct": False},
+                {"score": 0.97},
+            ],
+        )
+        gate = calibrate(records[:4] * 30, alpha=0.1)
+        self.assertEqual(gate.decide_record(records[4])["decision"], "emit")
+
+    def test_probs_mode(self):
+        records = self.load("label,p_A,p_B\nA,0.7,0.3\nB,0.2,0.8\n,0.6,0.4\n")
+        self.assertEqual(records[0], {"probs": {"A": 0.7, "B": 0.3}, "label": "A"})
+        self.assertEqual(records[2], {"probs": {"A": 0.6, "B": 0.4}})
+        gate = calibrate(records[:2] * 30, alpha=0.1)
+        self.assertEqual(gate.mode, "probs")
+
+    def test_malformed_rows_raise_with_line_number(self):
+        for text, line in (
+            ("score,correct\n0.9,true\nbanana,true\n", "line 3"),
+            ("score,correct\n0.9,yes\n", "line 2"),
+            ("score,correct\n1.4,true\n", "line 2"),
+            ("score,correct\n0.9\n", "line 2"),
+            ("score,correct\n0.9,true,extra\n", "line 2"),
+            ("label,p_A,p_B\nC,0.5,0.5\n", "line 2"),
+            ("label,p_A,p_B\nA,-0.1,1.1\n", "line 2"),
+            ("label,p_A,p_B\nA,0,0\n", "line 2"),
+        ):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, line):
+                    self.load(text)
+
+    def test_bad_headers_raise(self):
+        for text in (
+            "foo,bar\n1,2\n",
+            "score,p_A\n0.9,0.1\n",
+            "score,score\n0.9,0.8\n",
+            "label,p_\nA,1\n",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, "line 1"):
+                    self.load(text)
+
+    def test_header_only_and_bom(self):
+        self.assertEqual(self.load("score,correct\n"), [])
+        self.assertEqual(
+            self.load("\ufeffscore,correct\n0.9,true\n"), [{"score": 0.9, "correct": True}]
+        )
+
+    def test_cli_calibrate_from_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = os.path.join(tmp, "cal.csv")
+            gate_path = os.path.join(tmp, "gate.json")
+            with open(cal, "w", encoding="utf-8") as fh:
+                fh.write("score,correct\n" + "0.95,true\n0.55,false\n" * 50)
+            self.assertEqual(
+                cli_main(["calibrate", cal, "--alpha", "0.1", "--out", gate_path]), 0
+            )
+            self.assertTrue(os.path.exists(gate_path))
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from conformal_gate import Gate, calibrate, conformal_quantile  # noqa: E402
+from conformal_gate import Gate, calibrate, conformal_quantile, sweep_alphas  # noqa: E402
 from conformal_gate.cli import main as cli_main  # noqa: E402
 from conformal_gate.demo import simulated_judge_records  # noqa: E402
 
@@ -191,6 +191,52 @@ class PersistenceAndCliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("simulated", proc.stdout)
         self.assertIn("coverage=", proc.stdout)
+
+
+class SweepTests(unittest.TestCase):
+    def setUp(self):
+        self.cal = simulated_judge_records(400, seed=11)
+        self.held = simulated_judge_records(400, seed=12)
+
+    def test_rows_sorted_deduped_and_held_out(self):
+        rows = sweep_alphas(self.cal, self.held, alphas=[0.2, 0.05, 0.2, 0.1])
+        self.assertEqual([r["alpha"] for r in rows], [0.05, 0.1, 0.2])
+        self.assertTrue(all(r["in_sample"] is False for r in rows))
+
+    def test_coverage_non_increasing_as_alpha_grows(self):
+        rows = sweep_alphas(self.cal, self.held)
+        coverages = [r["coverage"] for r in rows]
+        self.assertEqual(coverages, sorted(coverages, reverse=True))
+        # marginal emitted error stays in alpha's neighbourhood on held-out data
+        for r in rows:
+            self.assertLessEqual(r["marginal_emitted_error"], r["alpha"] + 0.05)
+
+    def test_in_sample_flagged_when_no_held_out(self):
+        rows = sweep_alphas(self.cal, alphas=[0.1])
+        self.assertTrue(rows[0]["in_sample"])
+
+    def test_too_small_calibration_row_always_abstains(self):
+        rows = sweep_alphas(score_records([(0.9, True)] * 5), self.held, alphas=[0.01])
+        self.assertTrue(rows[0]["always_abstains"])
+        self.assertIsNone(rows[0]["tau"])
+        self.assertEqual(rows[0]["emit_rate"], 0.0)
+
+    def test_empty_alphas_rejected(self):
+        with self.assertRaises(ValueError):
+            sweep_alphas(self.cal, self.held, alphas=[])
+
+    def test_cli_sweep_exit_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = os.path.join(tmp, "cal.jsonl")
+            held = os.path.join(tmp, "held.jsonl")
+            for path, records in ((cal, self.cal), (held, self.held)):
+                with open(path, "w", encoding="utf-8") as fh:
+                    for record in records:
+                        fh.write(json.dumps(record) + "\n")
+            self.assertEqual(
+                cli_main(["sweep", "--calibration", cal, "--input", held, "--alphas", "0.05,0.1"]), 0
+            )
+            self.assertEqual(cli_main(["sweep", "--calibration", cal, "--json"]), 0)
 
 
 if __name__ == "__main__":

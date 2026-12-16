@@ -5,7 +5,15 @@ exchangeability with future records; see conformal_gate.core for the
 exact statement and its limits.
 """
 
-from .core import Gate, calibrate, conformal_quantile, load_records
+from .core import DEFAULT_SWEEP_ALPHAS, Gate, calibrate, conformal_quantile, load_records, sweep_alphas
 
-__version__ = "0.1.0"
-__all__ = ["Gate", "calibrate", "conformal_quantile", "load_records", "__version__"]
+__version__ = "0.2.0"
+__all__ = [
+    "DEFAULT_SWEEP_ALPHAS",
+    "Gate",
+    "calibrate",
+    "conformal_quantile",
+    "load_records",
+    "sweep_alphas",
+    "__version__",
+]

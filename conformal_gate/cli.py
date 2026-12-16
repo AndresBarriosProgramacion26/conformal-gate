@@ -10,7 +10,7 @@ import argparse
 import json
 import sys
 
-from .core import Gate, calibrate, load_records
+from .core import DEFAULT_SWEEP_ALPHAS, Gate, calibrate, load_records, sweep_alphas
 from .demo import main as demo_main
 
 
@@ -52,6 +52,12 @@ def main(argv=None):
     p.add_argument("--input", required=True, help="JSONL/JSON unlabelled live records")
     p.add_argument("--json", action="store_true")
 
+    p = sub.add_parser("sweep", help="risk/coverage curve over alpha, for choosing alpha")
+    p.add_argument("--calibration", required=True, help="JSONL/JSON labelled calibration records")
+    p.add_argument("--input", help="held-out labelled records (default: calibration set, flagged in-sample)")
+    p.add_argument("--alphas", help="comma-separated alphas (default 0.01,0.02,0.05,0.1,0.15,0.2,0.3)")
+    p.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "demo":
@@ -62,6 +68,27 @@ def main(argv=None):
             payload = gate.to_dict()
             payload["calibration_stats_in_sample"] = payload.pop("calibration_stats")
             _print(payload, as_json=True)
+            return 0
+        if args.command == "sweep":
+            alphas = [float(a) for a in args.alphas.split(",")] if args.alphas else None
+            rows = sweep_alphas(
+                load_records(args.calibration),
+                load_records(args.input) if args.input else None,
+                alphas=alphas if alphas is not None else DEFAULT_SWEEP_ALPHAS,
+            )
+            if args.json:
+                print(json.dumps(rows, indent=2, sort_keys=True))
+            else:
+                if rows and rows[0]["in_sample"]:
+                    print("warning: no --input given; rows are in-sample and overstate coverage", file=sys.stderr)
+                print("alpha  tau     coverage  emit   selective_err  marginal_err")
+                for row in rows:
+                    tau = "  -   " if row["tau"] is None else f"{row['tau']:.3f} "
+                    selective = "  -   " if row["selective_error"] is None else f"{row['selective_error']:.3f} "
+                    print(
+                        f"{row['alpha']:<6} {tau}  {row['coverage']:.3f}     {row['emit_rate']:.3f}  "
+                        f"{selective}        {row['marginal_emitted_error']:.3f}"
+                    )
             return 0
         gate = Gate.load(args.gate)
         if args.command == "decide":

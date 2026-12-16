@@ -66,6 +66,7 @@ conformal-gate decide --gate gate.json --score 0.62      # exit 2 = abstain
 conformal-gate evaluate --gate gate.json --input heldout.jsonl \
     --min-coverage 0.88 --max-selective-error 0.15       # CI gate, exit 2 on failure
 conformal-gate check-shift --gate gate.json --input live.jsonl  # exit 2 on drift warning
+conformal-gate sweep --calibration calibration.jsonl --input heldout.jsonl
 ```
 
 Or as a library:
@@ -79,6 +80,26 @@ gate.evaluate(held_out_records)       # coverage, emit_rate, selective_error, ..
 gate.check_shift(live_records)        # heuristic drift warning
 gate.save("gate.json")
 ```
+
+Choosing `alpha` is choosing how many answers you route away to bound
+the marginal emitted-error rate. `sweep` prints that trade-off as a
+risk/coverage curve over alpha (held-out records via `--input`; without
+it the rows are in-sample and flagged as such). On the simulated
+example pair in `examples/`:
+
+```text
+$ conformal-gate sweep --calibration examples/judge-calibration.jsonl --input examples/judge-heldout.jsonl
+alpha  tau     coverage  emit   selective_err  marginal_err
+0.01   0.069   0.990     0.115  0.087         0.010
+0.05   0.144   0.980     0.380  0.053         0.020
+0.1    0.239   0.940     0.655  0.092         0.060
+0.2    0.370   0.855     0.920  0.158         0.145
+```
+
+Read it as: at alpha=0.1 this (simulated) judge emits 65.5% of answers
+with 6.0% marginal emitted error on held-out data; tightening to 0.05
+emits only 38%. The guarantee is per-alpha and marginal, as stated at
+the top; `sweep_alphas(...)` is also importable as a library call.
 
 `examples/` contains a small simulated calibration/held-out pair so the
 commands above run before you have data of your own. It is simulated;
@@ -123,11 +144,11 @@ any of those authors.
 python -m unittest discover -s tests
 ```
 
-26 deterministic tests, stdlib only: quantile rank math (including the
+32 deterministic tests, stdlib only: quantile rank math (including the
 too-small-calibration infinite threshold), emit/abstain in both modes
 with paired safe controls, hand-checked evaluation metrics, held-out
 coverage tracking alpha on seeded simulated data, shift warning firing
-and not firing, gate JSON round-trip, CLI exit codes, demo smoke test.
+and not firing, gate JSON round-trip, alpha-sweep monotonicity and in-sample flagging, CLI exit codes, demo smoke test.
 CI runs Python 3.10-3.13 plus the demo.
 
 ## Related

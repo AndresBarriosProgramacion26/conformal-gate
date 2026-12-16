@@ -3,6 +3,17 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.2.0] - 2026-12-15
+
+### Added
+- Alpha sweep (`sweep_alphas` + `conformal-gate sweep`): risk/coverage
+  curve over alpha (coverage, emit/abstain rate, selective and marginal
+  emitted error, mean set size) evaluated on held-out records, for
+  choosing alpha before shipping. Without held-out records the rows are
+  flagged in-sample. Table output by default, `--json` for machines.
+- 6 new tests (32 total): sweep ordering/dedup, coverage monotonicity
+  in alpha, in-sample flagging, too-small-calibration row, CLI exit codes.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

@@ -312,6 +312,51 @@ def calibrate(records, alpha=0.1):
     return gate
 
 
+DEFAULT_SWEEP_ALPHAS = (0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3)
+
+
+def sweep_alphas(calibration_records, evaluation_records=None, alphas=DEFAULT_SWEEP_ALPHAS):
+    """Risk/coverage curve over alpha, for choosing alpha before shipping.
+
+    Calibrates one gate per alpha on ``calibration_records`` and evaluates
+    each on ``evaluation_records`` (held-out records are strongly
+    preferred; when omitted the calibration records are reused and every
+    row is flagged ``in_sample``, which overstates coverage). The
+    conformal guarantee is per-alpha and marginal, exactly as stated at
+    the top of this module; the empirical columns show what each alpha
+    would have cost in abstentions and bought in emitted-error terms on
+    the evaluation set. Prediction sets shrink (nested) as alpha grows,
+    so empirical coverage is non-increasing along the sweep.
+    """
+    calibration_records = list(calibration_records)
+    in_sample = evaluation_records is None
+    evaluation_records = calibration_records if in_sample else list(evaluation_records)
+    if not evaluation_records:
+        raise ValueError("evaluation set is empty")
+    alphas = sorted({float(a) for a in alphas})
+    if not alphas:
+        raise ValueError("alphas must be non-empty")
+    rows = []
+    for alpha in alphas:
+        gate = calibrate(calibration_records, alpha=alpha)
+        stats = gate.evaluate(evaluation_records)
+        rows.append(
+            {
+                "alpha": alpha,
+                "tau": None if math.isinf(gate.qhat) else round(gate.tau, 6),
+                "always_abstains": math.isinf(gate.qhat),
+                "coverage": stats["coverage"],
+                "emit_rate": stats["emit_rate"],
+                "abstain_rate": stats["abstain_rate"],
+                "selective_error": stats["selective_error"],
+                "marginal_emitted_error": stats["marginal_emitted_error"],
+                "mean_prediction_set_size": stats["mean_prediction_set_size"],
+                "in_sample": in_sample,
+            }
+        )
+    return rows
+
+
 def load_records(path):
     """Load JSONL (one object per line) or a JSON array of objects."""
     with open(path, encoding="utf-8") as fh:

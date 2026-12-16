@@ -15,6 +15,15 @@ exchangeable (same distribution, no shift), then marginally
 on the error rate among emitted answers only, and distribution shift
 voids it. ``check_shift`` exists to warn about the second part; it is a
 heuristic, not a guarantee.
+
+Opt-in Mondrian (class-conditional) calibration
+(``calibrate(..., class_conditional=True)``, probs mode only) computes
+a separate quantile per true label, so the coverage statement holds
+conditional on each label instead of only on average across labels --
+a rare, hard label can no longer hide under a majority label's easy
+coverage. The price is statistical: each label's threshold is only as
+stable as that label's own calibration count, so rare labels get
+coarse (or, when too few, infinite / always-abstain) thresholds.
 """
 
 from __future__ import annotations
@@ -120,14 +129,40 @@ class Gate:
     calibration_top_prob_quantiles: list  # 101 points, 0%..100%
     calibration_stats: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
+    class_conditional: bool = False
+    per_label_qhat: dict = field(default_factory=dict)  # label -> qhat (may be inf)
+    per_label_n: dict = field(default_factory=dict)  # label -> calibration count
 
     @property
     def tau(self):
-        """Minimum probability for a label to enter the prediction set."""
+        """Minimum probability for a label to enter the prediction set.
+
+        Marginal threshold; under class-conditional calibration each
+        label has its own (see ``per_label_tau``) and this is reported
+        only as the pooled reference value.
+        """
         return 1.0 - self.qhat  # -inf when qhat is inf: everything enters
 
+    def per_label_tau(self):
+        """Per-label entry thresholds (None where qhat is infinite)."""
+        return {
+            label: None if math.isinf(qhat) else round(1.0 - qhat, 6)
+            for label, qhat in sorted(self.per_label_qhat.items())
+        }
+
     def prediction_set(self, probs):
-        return [label for label, p in sorted(probs.items(), key=lambda kv: -kv[1]) if p >= self.tau]
+        ordered = sorted(probs.items(), key=lambda kv: -kv[1])
+        if not self.class_conditional:
+            return [label for label, p in ordered if p >= self.tau]
+        # A label with no (or too few) calibration records has an
+        # infinite qhat: it can never be ruled out, so it always enters
+        # the set and forces an abstention. That is the honest answer
+        # for a label the calibration set cannot speak about.
+        return [
+            label
+            for label, p in ordered
+            if p >= 1.0 - self.per_label_qhat.get(label, math.inf)
+        ]
 
     def decide_record(self, record):
         mode, probs, _ = normalize_record(record, require_label=False)
@@ -149,7 +184,7 @@ class Gate:
             reason = "prediction set is {incorrect}: the answer is confidently wrong"
         else:
             reason = f"prediction set has {len(pset)} labels: not confident enough to emit one"
-        return {
+        result = {
             "decision": "emit" if emit else "abstain",
             "emitted_label": emitted,
             "prediction_set": pset,
@@ -159,6 +194,10 @@ class Gate:
             "alpha": self.alpha,
             "reason": reason,
         }
+        if self.class_conditional:
+            result["class_conditional"] = True
+            result["per_label_tau"] = self.per_label_tau()
+        return result
 
     def evaluate(self, records):
         """Empirical metrics on labelled records (not the guarantee)."""
@@ -166,6 +205,7 @@ class Gate:
         if not records:
             raise ValueError("evaluation set is empty")
         covered = emitted = emitted_wrong = set_size_total = 0
+        per_label = {}
         for record in records:
             mode, probs, label = normalize_record(record)
             if mode != self.mode:
@@ -174,9 +214,16 @@ class Gate:
             pset = decision["prediction_set"]
             set_size_total += len(pset)
             covered += label in pset
+            bucket = per_label.setdefault(
+                label, {"n": 0, "covered": 0, "emitted": 0, "emitted_wrong": 0}
+            )
+            bucket["n"] += 1
+            bucket["covered"] += label in pset
             if decision["decision"] == "emit":
                 emitted += 1
                 emitted_wrong += decision["emitted_label"] != label
+                bucket["emitted"] += 1
+                bucket["emitted_wrong"] += decision["emitted_label"] != label
         n = len(records)
         return {
             "n": n,
@@ -187,6 +234,21 @@ class Gate:
             "selective_error": round(emitted_wrong / emitted, 6) if emitted else None,
             "marginal_emitted_error": round(emitted_wrong / n, 6),
             "mean_prediction_set_size": round(set_size_total / n, 6),
+            # Marginal coverage can hide a systematically under-covered
+            # label; this is where that shows up, Mondrian gate or not.
+            "per_label": {
+                label: {
+                    "n": bucket["n"],
+                    "coverage": round(bucket["covered"] / bucket["n"], 6),
+                    "emit_rate": round(bucket["emitted"] / bucket["n"], 6),
+                    "selective_error": (
+                        round(bucket["emitted_wrong"] / bucket["emitted"], 6)
+                        if bucket["emitted"]
+                        else None
+                    ),
+                }
+                for label, bucket in sorted(per_label.items())
+            },
         }
 
     def check_shift(self, records, ks_threshold=0.2, mean_shift_threshold=0.15):
@@ -232,8 +294,12 @@ class Gate:
         }
 
     def to_dict(self):
+        # Class-conditional gates bump the format to /2 (per-label
+        # thresholds are load-bearing, so an older reader must refuse
+        # rather than silently apply the pooled tau). Marginal gates
+        # stay /1; this reader accepts both.
         return {
-            "format": "conformal-gate/1",
+            "format": "conformal-gate/2" if self.class_conditional else "conformal-gate/1",
             "alpha": self.alpha,
             "n_calibration": self.n_calibration,
             "qhat": None if math.isinf(self.qhat) else self.qhat,
@@ -244,11 +310,17 @@ class Gate:
             "calibration_top_prob_quantiles": self.calibration_top_prob_quantiles,
             "calibration_stats": self.calibration_stats,
             "warnings": self.warnings,
+            "class_conditional": self.class_conditional,
+            "per_label_qhat": {
+                label: None if math.isinf(qhat) else qhat
+                for label, qhat in sorted(self.per_label_qhat.items())
+            },
+            "per_label_n": dict(sorted(self.per_label_n.items())),
         }
 
     @classmethod
     def from_dict(cls, data):
-        if data.get("format") != "conformal-gate/1":
+        if data.get("format") not in ("conformal-gate/1", "conformal-gate/2"):
             raise ValueError(f"unknown gate format: {data.get('format')!r}")
         return cls(
             alpha=data["alpha"],
@@ -260,6 +332,12 @@ class Gate:
             calibration_top_prob_quantiles=data["calibration_top_prob_quantiles"],
             calibration_stats=data.get("calibration_stats", {}),
             warnings=data.get("warnings", []),
+            class_conditional=bool(data.get("class_conditional", False)),
+            per_label_qhat={
+                label: math.inf if qhat is None else qhat
+                for label, qhat in data.get("per_label_qhat", {}).items()
+            },
+            per_label_n=dict(data.get("per_label_n", {})),
         )
 
     def save(self, path):
@@ -273,21 +351,37 @@ class Gate:
             return cls.from_dict(json.load(fh))
 
 
-def calibrate(records, alpha=0.1):
-    """Build a Gate from labelled calibration records."""
+def calibrate(records, alpha=0.1, class_conditional=False):
+    """Build a Gate from labelled calibration records.
+
+    With ``class_conditional=True`` (probs mode only) each label gets
+    its own Mondrian quantile from the records whose true label it is,
+    so coverage holds per label rather than only marginally. Labels
+    that never appear as a true label, or appear too rarely for
+    ``alpha``, get an infinite threshold: they can never be ruled out
+    and every decision involving them abstains.
+    """
     records = list(records)
     if not records:
         raise ValueError("calibration set is empty")
     modes, labels, nonconformity, top_probs = set(), set(), [], []
+    per_label_scores = {}
     for record in records:
         mode, probs, label = normalize_record(record)
         modes.add(mode)
         labels.update(probs)
-        nonconformity.append(1.0 - probs[label])
+        score = 1.0 - probs[label]
+        nonconformity.append(score)
+        per_label_scores.setdefault(label, []).append(score)
         top_probs.append(max(probs.values()))
     if len(modes) != 1:
         raise ValueError("calibration records mix 'score' and 'probs' modes; pick one")
     mode = modes.pop()
+    if class_conditional and mode != "probs":
+        raise ValueError(
+            "class_conditional calibration needs probs-mode records "
+            "({'probs': {...}, 'label': ...}); score mode has no per-label split"
+        )
     qhat = conformal_quantile(nonconformity, alpha)
     warnings = []
     min_n_for_alpha = math.ceil(1.0 / alpha) - 1
@@ -301,6 +395,27 @@ def calibrate(records, alpha=0.1):
             f"n={len(records)} calibration records: threshold is valid but coarse; "
             "a few hundred records give a much stabler emit rate"
         )
+    per_label_qhat, per_label_n = {}, {}
+    if class_conditional:
+        for label in sorted(labels):
+            scores = per_label_scores.get(label, [])
+            per_label_n[label] = len(scores)
+            per_label_qhat[label] = (
+                conformal_quantile(scores, alpha) if scores else math.inf
+            )
+            if math.isinf(per_label_qhat[label]):
+                warnings.append(
+                    f"label {label!r}: n={len(scores)} is too small for alpha={alpha} "
+                    f"(need at least {min_n_for_alpha}): it can never be ruled out, "
+                    "so decisions involving it always abstain"
+                )
+            elif len(scores) < 100:
+                warnings.append(
+                    f"label {label!r}: n={len(scores)} calibration records: its "
+                    "per-label threshold is valid but coarse; class-conditional "
+                    "calibration needs a few hundred records per label for a "
+                    "stable emit rate"
+                )
     gate = Gate(
         alpha=alpha,
         n_calibration=len(records),
@@ -310,6 +425,9 @@ def calibrate(records, alpha=0.1):
         calibration_top_prob_mean=sum(top_probs) / len(top_probs),
         calibration_top_prob_quantiles=_quantiles(top_probs),
         warnings=warnings,
+        class_conditional=class_conditional,
+        per_label_qhat=per_label_qhat,
+        per_label_n=per_label_n,
     )
     # In-sample stats, labelled as such wherever they are shown.
     gate.calibration_stats = gate.evaluate(records)
@@ -319,7 +437,9 @@ def calibrate(records, alpha=0.1):
 DEFAULT_SWEEP_ALPHAS = (0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3)
 
 
-def sweep_alphas(calibration_records, evaluation_records=None, alphas=DEFAULT_SWEEP_ALPHAS):
+def sweep_alphas(
+    calibration_records, evaluation_records=None, alphas=DEFAULT_SWEEP_ALPHAS, class_conditional=False
+):
     """Risk/coverage curve over alpha, for choosing alpha before shipping.
 
     Calibrates one gate per alpha on ``calibration_records`` and evaluates
@@ -342,7 +462,7 @@ def sweep_alphas(calibration_records, evaluation_records=None, alphas=DEFAULT_SW
         raise ValueError("alphas must be non-empty")
     rows = []
     for alpha in alphas:
-        gate = calibrate(calibration_records, alpha=alpha)
+        gate = calibrate(calibration_records, alpha=alpha, class_conditional=class_conditional)
         stats = gate.evaluate(evaluation_records)
         rows.append(
             {
@@ -356,6 +476,10 @@ def sweep_alphas(calibration_records, evaluation_records=None, alphas=DEFAULT_SW
                 "marginal_emitted_error": stats["marginal_emitted_error"],
                 "mean_prediction_set_size": stats["mean_prediction_set_size"],
                 "in_sample": in_sample,
+                "class_conditional": class_conditional,
+                "per_label_coverage": {
+                    label: bucket["coverage"] for label, bucket in stats["per_label"].items()
+                },
             }
         )
     return rows

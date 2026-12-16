@@ -3,6 +3,25 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.6.0] - 2026-12-15
+
+### Added
+- Mondrian (class-conditional) calibration, opt-in for probs mode:
+  `calibrate(..., class_conditional=True)` / `calibrate
+  --class-conditional` (also on `sweep`). Each label gets its own
+  quantile from records whose true label it is, so coverage holds per
+  label instead of only marginally. Labels with too few calibration
+  records for `alpha` (or never true in calibration) get an infinite
+  threshold — never ruled out, always abstain — with a named warning;
+  per-label counts under 100 warn as coarse. `evaluate` reports
+  `per_label` coverage/emit/selective error for every gate, Mondrian
+  or not, so an under-covered label is visible either way.
+  Class-conditional gates save as format `conformal-gate/2`;
+  `conformal-gate/1` gates still load.
+- 7 new tests (53 total): marginal gate hiding a 0%-coverage label,
+  class-conditional fixing it, too-small/never-true label abstention,
+  score-mode rejection, /2 round-trip + /1 compatibility, CLI flag.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added

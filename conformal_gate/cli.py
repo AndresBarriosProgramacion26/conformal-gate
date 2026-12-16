@@ -31,6 +31,12 @@ def main(argv=None):
     p = sub.add_parser("calibrate", help="build a gate from labelled records (JSONL/JSON/CSV)")
     p.add_argument("input", help="JSONL/JSON/CSV calibration records")
     p.add_argument("--alpha", type=float, default=0.1, help="target miscoverage (default 0.1)")
+    p.add_argument(
+        "--class-conditional",
+        action="store_true",
+        help="Mondrian calibration: separate threshold per label (probs mode only); "
+        "coverage then holds per label, at the cost of smaller per-label n",
+    )
     p.add_argument("--out", required=True, help="where to write the gate JSON")
 
     p = sub.add_parser(
@@ -64,6 +70,11 @@ def main(argv=None):
     p.add_argument("--calibration", required=True, help="JSONL/JSON/CSV labelled calibration records")
     p.add_argument("--input", help="held-out labelled records (default: calibration set, flagged in-sample)")
     p.add_argument("--alphas", help="comma-separated alphas (default 0.01,0.02,0.05,0.1,0.15,0.2,0.3)")
+    p.add_argument(
+        "--class-conditional",
+        action="store_true",
+        help="sweep Mondrian (per-label) gates instead of marginal ones (probs mode only)",
+    )
     p.add_argument("--json", action="store_true")
 
     args = parser.parse_args(argv)
@@ -71,7 +82,9 @@ def main(argv=None):
         if args.command == "demo":
             return demo_main()
         if args.command == "calibrate":
-            gate = calibrate(load_records(args.input), alpha=args.alpha)
+            gate = calibrate(
+                load_records(args.input), alpha=args.alpha, class_conditional=args.class_conditional
+            )
             gate.save(args.out)
             payload = gate.to_dict()
             payload["calibration_stats_in_sample"] = payload.pop("calibration_stats")
@@ -83,6 +96,7 @@ def main(argv=None):
                 load_records(args.calibration),
                 load_records(args.input) if args.input else None,
                 alphas=alphas if alphas is not None else DEFAULT_SWEEP_ALPHAS,
+                class_conditional=args.class_conditional,
             )
             if args.json:
                 print(json.dumps(rows, indent=2, sort_keys=True))

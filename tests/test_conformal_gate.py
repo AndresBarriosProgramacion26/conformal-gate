@@ -397,5 +397,95 @@ class BatchDecideTests(unittest.TestCase):
         self.assertEqual(out, "")
 
 
+def skewed_label_records(n_a=950, n_b=50):
+    # A is the easy majority (p=0.95, always right); B is the hard
+    # minority the model puts second (p=0.4, always the true label).
+    # Marginal coverage at alpha=0.1 looks fine while B is never covered.
+    return (
+        [{"probs": {"A": 0.95, "B": 0.05}, "label": "A"}] * n_a
+        + [{"probs": {"A": 0.6, "B": 0.4}, "label": "B"}] * n_b
+    )
+
+
+class MondrianTests(unittest.TestCase):
+    def test_marginal_gate_hides_undercovered_label(self):
+        gate = calibrate(skewed_label_records(), alpha=0.1)
+        stats = gate.evaluate(skewed_label_records())
+        self.assertGreaterEqual(stats["coverage"], 0.9)
+        self.assertEqual(stats["per_label"]["B"]["coverage"], 0.0)
+        self.assertEqual(stats["per_label"]["A"]["coverage"], 1.0)
+
+    def test_class_conditional_fixes_undercovered_label(self):
+        gate = calibrate(skewed_label_records(), alpha=0.1, class_conditional=True)
+        self.assertTrue(gate.class_conditional)
+        self.assertEqual(gate.per_label_n, {"A": 950, "B": 50})
+        held_out = skewed_label_records(190, 10)
+        stats = gate.evaluate(held_out)
+        self.assertEqual(stats["per_label"]["B"]["coverage"], 1.0)
+        self.assertEqual(stats["per_label"]["A"]["coverage"], 1.0)
+        decision = gate.decide_record({"probs": {"A": 0.6, "B": 0.4}})
+        self.assertEqual(decision["decision"], "emit")
+        self.assertEqual(decision["emitted_label"], "B")
+        self.assertTrue(decision["class_conditional"])
+        self.assertIn("B", decision["per_label_tau"])
+
+    def test_small_per_label_n_warns_and_never_rules_label_out(self):
+        records = skewed_label_records(200, 3)  # B: n=3 < 9 needed at alpha=0.1
+        gate = calibrate(records, alpha=0.1, class_conditional=True)
+        self.assertTrue(math.isinf(gate.per_label_qhat["B"]))
+        self.assertTrue(any("'B'" in w and "too small" in w for w in gate.warnings))
+        # B can never be ruled out, so even a confident A abstains.
+        decision = gate.decide_record({"probs": {"A": 0.99, "B": 0.01}})
+        self.assertEqual(decision["decision"], "abstain")
+        self.assertIn("B", decision["prediction_set"])
+
+    def test_label_never_true_in_calibration_abstains(self):
+        records = [{"probs": {"A": 0.95, "B": 0.05}, "label": "A"}] * 200
+        gate = calibrate(records, alpha=0.1, class_conditional=True)
+        self.assertEqual(gate.per_label_n["B"], 0)
+        self.assertTrue(math.isinf(gate.per_label_qhat["B"]))
+        self.assertEqual(
+            gate.decide_record({"probs": {"A": 0.99, "B": 0.01}})["decision"], "abstain"
+        )
+
+    def test_score_mode_rejected(self):
+        with self.assertRaises(ValueError):
+            calibrate(score_records([(0.99, True)] * 50), class_conditional=True)
+
+    def test_gate_json_round_trip_and_old_format_still_loads(self):
+        gate = calibrate(skewed_label_records(200, 3), alpha=0.1, class_conditional=True)
+        data = json.loads(json.dumps(gate.to_dict()))
+        self.assertEqual(data["format"], "conformal-gate/2")
+        self.assertIsNone(data["per_label_qhat"]["B"])  # infinite qhat serialises as null
+        clone = Gate.from_dict(data)
+        self.assertTrue(clone.class_conditional)
+        self.assertTrue(math.isinf(clone.per_label_qhat["B"]))
+        self.assertEqual(clone.per_label_n, gate.per_label_n)
+        # A pre-Mondrian /1 gate (no class-conditional fields) still loads.
+        old = calibrate(skewed_label_records(), alpha=0.1).to_dict()
+        self.assertEqual(old["format"], "conformal-gate/1")
+        for key in ("class_conditional", "per_label_qhat", "per_label_n"):
+            old.pop(key)
+        loaded = Gate.from_dict(json.loads(json.dumps(old)))
+        self.assertFalse(loaded.class_conditional)
+        self.assertEqual(loaded.decide_record({"probs": {"A": 0.99, "B": 0.01}})["decision"], "emit")
+
+    def test_cli_class_conditional_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = os.path.join(tmp, "cal.jsonl")
+            gate_path = os.path.join(tmp, "gate.json")
+            with open(cal, "w", encoding="utf-8") as fh:
+                for record in skewed_label_records(190, 50):
+                    fh.write(json.dumps(record) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli_main(
+                    ["calibrate", cal, "--alpha", "0.1", "--class-conditional", "--out", gate_path]
+                )
+            self.assertEqual(code, 0)
+            gate = Gate.load(gate_path)
+            self.assertTrue(gate.class_conditional)
+            self.assertEqual(gate.decide_record({"probs": {"A": 0.6, "B": 0.4}})["emitted_label"], "B")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -127,6 +127,33 @@ replace it with your labelled records — a few hundred is a good start,
 and the gate warns when `n` is too small for your `alpha` (below that,
 it always abstains rather than pretending).
 
+### Per-label (Mondrian) calibration
+
+Marginal coverage can hide a label that is systematically
+under-covered: a rare, hard label can sit at 0% coverage while the
+majority label carries the average past `1 - alpha`. `evaluate` now
+reports `per_label` coverage so you can see that, and probs mode can
+fix it with opt-in class-conditional (Mondrian) calibration — a
+separate threshold per true label, so coverage holds per label:
+
+```bash
+conformal-gate calibrate calibration.jsonl --alpha 0.1 \
+    --class-conditional --out gate.json
+```
+
+```python
+gate = calibrate(records, alpha=0.1, class_conditional=True)
+```
+
+The trade-off is real: each label's threshold is only as stable as
+that label's own calibration count, so you now want a few hundred
+records *per label*, not in total. A label with too few records for
+your `alpha` (or one that never appears as a true label) gets an
+infinite threshold — it can never be ruled out, so decisions
+involving it always abstain, and calibration warns by name.
+Class-conditional gates save as format `conformal-gate/2`; older
+`conformal-gate/1` gates still load.
+
 ## How it works
 
 Least-ambiguous-classifier (LAC) split conformal prediction
@@ -164,11 +191,13 @@ any of those authors.
 python -m unittest discover -s tests
 ```
 
-46 deterministic tests, stdlib only: quantile rank math (including the
+53 deterministic tests, stdlib only: quantile rank math (including the
 too-small-calibration infinite threshold), emit/abstain in both modes
 with paired safe controls, hand-checked evaluation metrics, held-out
 coverage tracking alpha on seeded simulated data, shift warning firing
-and not firing, gate JSON round-trip, alpha-sweep monotonicity and
+and not firing, gate JSON round-trip (including pre-Mondrian
+`conformal-gate/1` gates), Mondrian per-label calibration fixing a
+deliberately under-covered label, alpha-sweep monotonicity and
 in-sample flagging, CSV loading in both modes with line-numbered
 malformed-row errors, batch decide + stdin piping, CLI exit codes,
 demo smoke test.

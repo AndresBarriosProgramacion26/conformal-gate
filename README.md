@@ -46,6 +46,17 @@ with `simulated: true`, `alpha`, held-out `n`, `coverage`, `emit_rate`,
 `selective_error`, and `marginal_emitted_error`. Without `--json`, the
 CLI retains the human-readable demo above.
 
+To vary the demo without changing any files:
+
+```bash
+python -m conformal_gate demo --alpha 0.05 --seed 3 --n 1000 --json
+```
+
+The defaults are `--alpha 0.1`, `--seed 7`, and `--n 400`. The demo
+generates `n` records for each of calibration and held-out evaluation;
+the latter uses the calibration seed plus one. Use an alpha strictly
+between 0 and 1 and at least one record per split.
+
 ## Use it on your own scores
 
 Calibration records are JSONL or CSV (`.csv` suffix), in either of

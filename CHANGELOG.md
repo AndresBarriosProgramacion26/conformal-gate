@@ -3,6 +3,15 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.10.0] - 2026-12-16
+
+### Added
+- Top-level `--version` flag prints `conformal-gate <version>` and
+  exits 0 without a subcommand or gate file. Contributed in #13
+  (AndresBarriosProgramacion26), closing #12.
+- 1 more test (60 total): exact version output, zero exit, empty
+  stderr via subprocess.
+
 ## [0.9.0] - 2026-12-16
 
 ### Fixed

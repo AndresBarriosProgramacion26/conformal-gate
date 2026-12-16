@@ -41,6 +41,11 @@ Note `selective_error=0.125 > alpha=0.1` while
 the first paragraph. Anyone selling you an abstention threshold without
 saying which error rate is bounded is selling you the wrong number.
 
+For scripts, `python -m conformal_gate demo --json` returns one JSON object
+with `simulated: true`, `alpha`, held-out `n`, `coverage`, `emit_rate`,
+`selective_error`, and `marginal_emitted_error`. Without `--json`, the
+CLI retains the human-readable demo above.
+
 ## Use it on your own scores
 
 Calibration records are JSONL or CSV (`.csv` suffix), in either of
@@ -75,6 +80,7 @@ probabilities. Then:
 
 ```bash
 pip install .   # not on PyPI yet; install from source
+conformal-gate demo --json  # simulated metrics as one JSON object
 conformal-gate calibrate calibration.jsonl --alpha 0.1 --out gate.json
 conformal-gate decide --gate gate.json --score 0.97      # exit 0 = emit
 conformal-gate decide --gate gate.json --score 0.62      # exit 2 = abstain

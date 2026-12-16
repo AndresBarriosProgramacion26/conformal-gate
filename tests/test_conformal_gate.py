@@ -626,5 +626,39 @@ class MondrianTests(unittest.TestCase):
                 )
 
 
+class DemoCLITests(unittest.TestCase):
+    def test_demo_json_output(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "conformal_gate", "demo", "--json"],
+            cwd=os.path.join(os.path.dirname(__file__), ".."),
+            capture_output=True, text=True, check=True,
+        )
+        payload = json.loads(result.stdout)
+        self.assertIs(payload["simulated"], True)
+        self.assertEqual(payload["alpha"], 0.1)
+        self.assertEqual(payload["n"], 400)
+        expected = calibrate(simulated_judge_records(400, seed=7), alpha=0.1).evaluate(
+            simulated_judge_records(400, seed=8)
+        )
+        for key in ("coverage", "emit_rate", "selective_error", "marginal_emitted_error"):
+            self.assertGreaterEqual(payload[key], 0)
+            self.assertLessEqual(payload[key], 1)
+            self.assertEqual(payload[key], expected[key])
+        self.assertEqual(result.stderr, "")
+
+    def test_demo_default_text_output(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "conformal_gate", "demo"],
+            cwd=os.path.join(os.path.dirname(__file__), ".."),
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("simulated judge scores, no real model", result.stdout)
+        self.assertIn("held-out simulated n=400: coverage=", result.stdout)
+        self.assertIn("shift check on a degraded simulated judge", result.stdout)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(result.stdout)
+        self.assertEqual(result.stderr, "")
+
+
 if __name__ == "__main__":
     unittest.main()

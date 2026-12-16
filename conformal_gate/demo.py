@@ -9,6 +9,7 @@ the chosen alpha on held-out simulated data.
 
 from __future__ import annotations
 
+import json
 import random
 
 from .core import calibrate
@@ -23,12 +24,24 @@ def simulated_judge_records(n, seed, a=8.0, b=2.0):
     return records
 
 
-def main():
+def main(as_json=False):
     alpha = 0.10
     calibration = simulated_judge_records(400, seed=7)
     held_out = simulated_judge_records(400, seed=8)
     gate = calibrate(calibration, alpha=alpha)
     stats = gate.evaluate(held_out)
+
+    if as_json:
+        print(json.dumps({
+            "simulated": True,
+            "alpha": alpha,
+            "n": stats["n"],
+            "coverage": stats["coverage"],
+            "emit_rate": stats["emit_rate"],
+            "selective_error": stats["selective_error"],
+            "marginal_emitted_error": stats["marginal_emitted_error"],
+        }, sort_keys=True))
+        return 0
 
     print("conformal-gate demo [simulated judge scores, no real model]")
     print(f"calibration n={gate.n_calibration}  alpha={alpha}  qhat={gate.qhat:.3f}  tau={gate.tau:.3f}")

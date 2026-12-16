@@ -28,7 +28,8 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("demo", help="run the simulated-judge demo")
+    p = sub.add_parser("demo", help="run the simulated-judge demo")
+    p.add_argument("--json", action="store_true", help="print the simulated demo metrics as JSON")
 
     p = sub.add_parser("calibrate", help="build a gate from labelled records (JSONL/JSON/CSV)")
     p.add_argument("input", help="JSONL/JSON/CSV calibration records")
@@ -89,7 +90,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "demo":
-            return demo_main()
+            return demo_main(as_json=args.json)
         if args.command == "calibrate":
             gate = calibrate(
                 load_records(args.input), alpha=args.alpha, class_conditional=args.class_conditional

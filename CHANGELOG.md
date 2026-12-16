@@ -3,6 +3,16 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.5.0] - 2026-12-15
+
+### Added
+- Stdin records: `--input -` (and `load_records("-")`) reads records
+  from stdin, sniffing JSONL / JSON array / CSV from the content, so a
+  judge export can pipe straight into any command. Empty stdin is an
+  input error (exit 1), never a silent empty batch.
+- 3 new tests (46 total): stdin JSONL batch, stdin CSV sniffing,
+  stdin JSON array + empty-stdin error.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

@@ -20,9 +20,11 @@ heuristic, not a guarantee.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
 import os
+import sys
 from dataclasses import dataclass, field
 
 SCORE_LABELS = ("correct", "incorrect")
@@ -438,8 +440,34 @@ def _load_csv_records(fh):
     return records
 
 
+def _looks_like_csv(text):
+    first = text.lstrip("\ufeff").splitlines()[0].strip() if text.strip() else ""
+    if not first or first[0] in "{[":
+        return False
+    fields = [f.strip().lower() for f in first.split(",")]
+    return any(f in {"score", "label"} or f.startswith("p_") for f in fields)
+
+
+def _parse_records_text(text):
+    text = text.strip()
+    if not text:
+        return []
+    if _looks_like_csv(text):
+        return _load_csv_records(io.StringIO(text))
+    if text.startswith("["):
+        data = json.loads(text)
+        if not isinstance(data, list):
+            raise ValueError("JSON input must be an array of record objects")
+        return data
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
 def load_records(path):
     """Load records from JSONL, a JSON array, or CSV (``.csv`` suffix).
+
+    ``path == "-"`` reads stdin instead, sniffing JSONL / JSON array /
+    CSV from the content, so records can be piped from a judge export:
+    ``judge-export | conformal-gate decide --gate gate.json --input -``.
 
     CSV needs a header row. Score mode: ``score,correct`` columns
     (``correct`` accepts true/false/1/0, case-insensitive; empty means
@@ -448,16 +476,10 @@ def load_records(path):
     (ids, timestamps) are ignored. Malformed rows raise with the line
     number; they are never silently skipped.
     """
+    if str(path) == "-":
+        return _parse_records_text(sys.stdin.read())
     if os.path.splitext(str(path))[1].lower() == ".csv":
         with open(path, encoding="utf-8-sig", newline="") as fh:
             return _load_csv_records(fh)
     with open(path, encoding="utf-8") as fh:
-        text = fh.read().strip()
-    if not text:
-        return []
-    if text.startswith("["):
-        data = json.loads(text)
-        if not isinstance(data, list):
-            raise ValueError("JSON input must be an array of record objects")
-        return data
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+        return _parse_records_text(fh.read())

@@ -43,8 +43,8 @@ def main(argv=None):
     group.add_argument("--probs", help='JSON object of label -> probability, probs mode')
     group.add_argument(
         "--input",
-        help="JSONL/JSON/CSV records file: one JSON decision per line on stdout, "
-        "exit 0 if every record emits, 2 if any abstains",
+        help="JSONL/JSON/CSV records file (or - for stdin): one JSON decision "
+        "per line on stdout, exit 0 if every record emits, 2 if any abstains",
     )
     p.add_argument("--json", action="store_true", help="single-record mode only; batch output is always JSONL")
 

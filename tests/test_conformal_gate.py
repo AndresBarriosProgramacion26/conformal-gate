@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -367,6 +368,31 @@ class BatchDecideTests(unittest.TestCase):
 
     def test_empty_input_exit_one(self):
         code, out = self.batch("in.jsonl", "")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+
+    def stdin_batch(self, text):
+        out = io.StringIO()
+        with unittest.mock.patch.object(sys, "stdin", io.StringIO(text)):
+            with contextlib.redirect_stdout(out):
+                code = cli_main(["decide", "--gate", self.gate_path, "--input", "-"])
+        return code, out.getvalue()
+
+    def test_stdin_jsonl_batch(self):
+        code, out = self.stdin_batch('{"score": 0.99}\n{"score": 0.5}\n')
+        self.assertEqual(code, 2)
+        decisions = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([d["decision"] for d in decisions], ["emit", "abstain"])
+
+    def test_stdin_csv_batch_sniffed(self):
+        code, out = self.stdin_batch("score,correct\n0.99,\n0.98,\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.splitlines()), 2)
+
+    def test_stdin_json_array_and_empty(self):
+        with unittest.mock.patch.object(sys, "stdin", io.StringIO('[{"score": 0.9}]')):
+            self.assertEqual(load_records("-"), [{"score": 0.9}])
+        code, out = self.stdin_batch("")
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
 

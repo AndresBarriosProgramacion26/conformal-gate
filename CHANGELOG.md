@@ -3,6 +3,16 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.11.0] - 2026-12-16
+
+### Added
+- `demo --json` prints the simulated demo metrics as one JSON object
+  (`simulated: true`, alpha, held-out n, coverage, emit rate,
+  selective error, marginal emitted error) for scripts; the default
+  text demo is unchanged. Contributed in #15 (piyushh62), closing #14.
+- 2 more tests (62 total): JSON validity and metric parity with the
+  seeded evaluation, default text output unchanged.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added

@@ -10,6 +10,7 @@ import argparse
 import json
 import sys
 
+from . import __version__
 from .core import DEFAULT_SWEEP_ALPHAS, Gate, calibrate, load_records, sweep_alphas
 from .demo import main as demo_main
 
@@ -24,6 +25,7 @@ def _print(payload, as_json):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="conformal-gate", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("demo", help="run the simulated-judge demo")

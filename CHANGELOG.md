@@ -3,6 +3,17 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.9.0] - 2026-12-16
+
+### Fixed
+- `evaluate --max-selective-error` no longer silently passes when no
+  records emit: selective error is undefined at zero emits, so the
+  gate now fails with exit 2 naming the emit count. Without the flag,
+  behaviour is unchanged. Contributed in #11
+  (HarshavardhanreddyR), closing #10.
+- 4 more tests (59 total): all-abstain gate failure, all-abstain
+  without the flag, defined-error thresholds, combined failures.
+
 ## [0.8.0] - 2026-12-16
 
 ### Added

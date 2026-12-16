@@ -197,7 +197,6 @@ class PersistenceAndCliTests(unittest.TestCase):
 
 
 
-
 class SelectiveErrorGateTests(unittest.TestCase):
     def evaluate(self, calibration, heldout, *flags):
         with tempfile.TemporaryDirectory() as tmp:

@@ -486,6 +486,56 @@ class MondrianTests(unittest.TestCase):
             self.assertTrue(gate.class_conditional)
             self.assertEqual(gate.decide_record({"probs": {"A": 0.6, "B": 0.4}})["emitted_label"], "B")
 
+    def _write_skewed(self, tmp, class_conditional=False):
+        cal = os.path.join(tmp, "cal.jsonl")
+        gate_path = os.path.join(tmp, "gate.json")
+        with open(cal, "w", encoding="utf-8") as fh:
+            for record in skewed_label_records():
+                fh.write(json.dumps(record) + "\n")
+        argv = ["calibrate", cal, "--alpha", "0.1", "--out", gate_path]
+        if class_conditional:
+            argv.append("--class-conditional")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_main(argv), 0)
+        return cal, gate_path
+
+    def test_cli_min_per_label_coverage_names_undercovered_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cal, gate_path = self._write_skewed(tmp)
+            # Marginal coverage passes while label B sits at 0%: the
+            # per-label gate is the one that has to catch it, naming
+            # the label and its n.
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                code = cli_main(
+                    [
+                        "evaluate", "--gate", gate_path, "--input", cal,
+                        "--min-coverage", "0.9", "--min-per-label-coverage", "0.9",
+                    ]
+                )
+            self.assertEqual(code, 2)
+            self.assertIn("label 'B' coverage 0.0 < 0.9 (n=50)", stderr.getvalue())
+            self.assertNotIn("label 'A'", stderr.getvalue())
+
+    def test_cli_min_per_label_coverage_passes_and_no_flag_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cal, gate_path = self._write_skewed(tmp, class_conditional=True)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    cli_main(
+                        ["evaluate", "--gate", gate_path, "--input", cal,
+                         "--min-per-label-coverage", "0.9"]
+                    ),
+                    0,
+                )
+            # No flag = previous behaviour, even on a marginal gate
+            # whose minority label is never covered.
+            cal, gate_path = self._write_skewed(tmp)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    cli_main(["evaluate", "--gate", gate_path, "--input", cal]), 0
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

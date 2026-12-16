@@ -84,7 +84,8 @@ conformal-gate decide --gate gate.json --input live.jsonl  # batch: one JSON
 judge-export | conformal-gate decide --gate gate.json --input -  # stdin,
 # JSONL/JSON/CSV sniffed; "-" works for every records input
 conformal-gate evaluate --gate gate.json --input heldout.jsonl \
-    --min-coverage 0.88 --max-selective-error 0.15       # CI gate, exit 2 on failure
+    --min-coverage 0.88 --min-per-label-coverage 0.8 \
+    --max-selective-error 0.15       # CI gate, exit 2 naming every failure
 conformal-gate check-shift --gate gate.json --input live.jsonl  # exit 2 on drift warning
 conformal-gate sweep --calibration calibration.jsonl --input heldout.jsonl
 ```
@@ -131,8 +132,10 @@ it always abstains rather than pretending).
 
 Marginal coverage can hide a label that is systematically
 under-covered: a rare, hard label can sit at 0% coverage while the
-majority label carries the average past `1 - alpha`. `evaluate` now
-reports `per_label` coverage so you can see that, and probs mode can
+majority label carries the average past `1 - alpha`. `evaluate`
+reports `per_label` coverage so you can see that, and
+`--min-per-label-coverage` turns it into a CI gate (exit 2 naming
+every under-covered label with its n). Probs mode can also
 fix it with opt-in class-conditional (Mondrian) calibration — a
 separate threshold per true label, so coverage holds per label:
 

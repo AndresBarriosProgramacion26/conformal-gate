@@ -58,6 +58,12 @@ def main(argv=None):
     p.add_argument("--gate", required=True)
     p.add_argument("--input", required=True)
     p.add_argument("--min-coverage", type=float, help="exit 2 if empirical coverage is below this")
+    p.add_argument(
+        "--min-per-label-coverage",
+        type=float,
+        help="exit 2 naming every label whose empirical coverage is below this "
+        "(marginal coverage can hide an under-covered label)",
+    )
     p.add_argument("--max-selective-error", type=float, help="exit 2 if selective error exceeds this")
     p.add_argument("--json", action="store_true")
 
@@ -131,20 +137,29 @@ def main(argv=None):
         if args.command == "evaluate":
             stats = gate.evaluate(load_records(args.input))
             _print(stats, args.json)
+            # Report every failed gate, not just the first: a CI log
+            # that names all the problems saves a fix-rerun cycle.
+            failures = []
             if args.min_coverage is not None and stats["coverage"] < args.min_coverage:
-                print(f"FAIL: coverage {stats['coverage']} < {args.min_coverage}", file=sys.stderr)
-                return 2
+                failures.append(f"coverage {stats['coverage']} < {args.min_coverage}")
+            if args.min_per_label_coverage is not None:
+                for label, bucket in stats["per_label"].items():
+                    if bucket["coverage"] < args.min_per_label_coverage:
+                        failures.append(
+                            f"label {label!r} coverage {bucket['coverage']} "
+                            f"< {args.min_per_label_coverage} (n={bucket['n']})"
+                        )
             if (
                 args.max_selective_error is not None
                 and stats["selective_error"] is not None
                 and stats["selective_error"] > args.max_selective_error
             ):
-                print(
-                    f"FAIL: selective_error {stats['selective_error']} > {args.max_selective_error}",
-                    file=sys.stderr,
+                failures.append(
+                    f"selective_error {stats['selective_error']} > {args.max_selective_error}"
                 )
-                return 2
-            return 0
+            for failure in failures:
+                print(f"FAIL: {failure}", file=sys.stderr)
+            return 2 if failures else 0
         if args.command == "check-shift":
             result = gate.check_shift(load_records(args.input))
             _print(result, args.json)

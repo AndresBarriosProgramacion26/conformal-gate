@@ -3,6 +3,19 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.7.0] - 2026-12-16
+
+### Added
+- `evaluate --min-per-label-coverage X`: CI gate on per-label
+  coverage, exit 2 naming every label below X with its n (small-n
+  labels are visibly small-n, not silently exempt). Marginal
+  `--min-coverage` could pass while a label sat at 0%; this is the
+  gate that catches it. `evaluate` now reports every failed gate in
+  one run instead of stopping at the first.
+- 2 new tests (55 total): fail naming the under-covered label while
+  marginal coverage passes, pass under a class-conditional gate, and
+  no-flag behaviour unchanged.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

@@ -87,7 +87,7 @@ judge-export | conformal-gate decide --gate gate.json --input -  # stdin,
 # JSONL/JSON/CSV sniffed; "-" works for every records input
 conformal-gate evaluate --gate gate.json --input heldout.jsonl \
     --min-coverage 0.88 --min-per-label-coverage 0.8 \
-    --max-selective-error 0.15       # CI gate, exit 2 naming every failure
+    --max-selective-error 0.15       # CI gate, exit 2 on failures, including undefined selective error
 conformal-gate check-shift --gate gate.json --input live.jsonl  # exit 2 on drift warning
 conformal-gate sweep --calibration calibration.jsonl --input heldout.jsonl
 ```

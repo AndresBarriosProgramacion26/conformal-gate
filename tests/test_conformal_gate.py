@@ -196,6 +196,79 @@ class PersistenceAndCliTests(unittest.TestCase):
         self.assertIn("coverage=", proc.stdout)
 
 
+
+
+class SelectiveErrorGateTests(unittest.TestCase):
+    def evaluate(self, calibration, heldout, *flags):
+        with tempfile.TemporaryDirectory() as tmp:
+            gate_path = os.path.join(tmp, "gate.json")
+            input_path = os.path.join(tmp, "heldout.json")
+            calibrate(calibration).save(gate_path)
+
+            with open(input_path, "w", encoding="utf-8") as fh:
+                json.dump(heldout, fh)
+
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli_main([
+                    "evaluate", "--gate", gate_path,
+                    "--input", input_path, "--json", *flags,
+                ])
+            return code, json.loads(out.getvalue()), err.getvalue()
+
+    def test_all_abstain_fails_selective_error_gate(self):
+        code, stats, err = self.evaluate(
+            score_records([(0.99, True)]),
+            score_records([(0.95, True), (0.50, False)]),
+            "--max-selective-error", "0.15",
+        )
+        self.assertEqual(code, 2)
+        self.assertIsNone(stats["selective_error"])
+        self.assertEqual(stats["emit_rate"], 0.0)
+        self.assertIn(
+            "FAIL: selective_error undefined (0 emitted of 2)", err
+        )
+
+    def test_all_abstain_without_threshold(self):
+        code, stats, err = self.evaluate(
+            score_records([(0.99, True)]),
+            score_records([(0.95, True), (0.50, False)]),
+        )
+        self.assertEqual(code, 0)
+        self.assertIsNone(stats["selective_error"])
+        self.assertEqual(err, "")
+
+    def test_defined_selective_error_thresholds(self):
+        calibration = score_records([(0.9, True)] * 20)
+        heldout = score_records([(0.99, True), (0.99, False)])
+        for threshold, expected in (
+            ("0.6", 0), ("0.5", 0), ("0.4", 2)
+        ):
+            with self.subTest(threshold=threshold):
+                code, stats, err = self.evaluate(
+                    calibration, heldout,
+                    "--max-selective-error", threshold,
+                )
+                self.assertEqual(stats["selective_error"], 0.5)
+                self.assertEqual(code, expected)
+                if expected == 2:
+                    self.assertIn("FAIL: selective_error", err)
+                else:
+                    self.assertEqual(err, "")
+
+    def test_multiple_gate_failures_reported(self):
+        code, stats, err = self.evaluate(
+            score_records([(0.9, True)] * 20),
+            score_records([(0.5, True), (0.5, False)]),
+            "--min-coverage", "0.9",
+            "--max-selective-error", "0.15",
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("FAIL: coverage", err)
+        self.assertIn(
+            "FAIL: selective_error undefined (0 emitted of 2)", err
+        )
+
 class SweepTests(unittest.TestCase):
     def setUp(self):
         self.cal = simulated_judge_records(400, seed=11)

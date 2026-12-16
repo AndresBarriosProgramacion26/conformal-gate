@@ -12,6 +12,7 @@ import unittest.mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from conformal_gate import Gate, calibrate, conformal_quantile, load_records, sweep_alphas  # noqa: E402
+from conformal_gate import __version__  # noqa: E402
 from conformal_gate.cli import main as cli_main  # noqa: E402
 from conformal_gate.demo import simulated_judge_records  # noqa: E402
 
@@ -184,6 +185,16 @@ class PersistenceAndCliTests(unittest.TestCase):
             )
             self.assertEqual(cli_main(["check-shift", "--gate", gate_path, "--input", cal]), 0)
             self.assertEqual(cli_main(["decide", "--gate", gate_path, "--score", "2.0"]), 1)
+
+    def test_version_exits_without_a_gate_or_subcommand(self):
+        root = os.path.join(os.path.dirname(__file__), "..")
+        proc = subprocess.run(
+            [sys.executable, "-m", "conformal_gate", "--version"],
+            cwd=root, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, f"conformal-gate {__version__}\n")
+        self.assertEqual(proc.stderr, "")
 
     def test_demo_runs_clean(self):
         root = os.path.join(os.path.dirname(__file__), "..")

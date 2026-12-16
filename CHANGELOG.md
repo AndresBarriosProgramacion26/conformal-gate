@@ -3,6 +3,15 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.8.0] - 2026-12-16
+
+### Added
+- Batch `decide --input` prints a one-line summary on stderr after
+  the decisions (`decide: N records, E emit, A abstain`). Stdout
+  stays pure JSONL for pipes; exit codes unchanged, and the error
+  path prints no summary. Summary counts asserted in the existing
+  batch tests (55 total); README test count corrected 53 -> 55.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added

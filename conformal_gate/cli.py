@@ -50,7 +50,8 @@ def main(argv=None):
     group.add_argument(
         "--input",
         help="JSONL/JSON/CSV records file (or - for stdin): one JSON decision "
-        "per line on stdout, exit 0 if every record emits, 2 if any abstains",
+        "per line on stdout, emit/abstain summary on stderr, exit 0 if every "
+        "record emits, 2 if any abstains",
     )
     p.add_argument("--json", action="store_true", help="single-record mode only; batch output is always JSONL")
 
@@ -129,7 +130,16 @@ def main(argv=None):
                 decisions = [gate.decide_record(record) for record in records]
                 for decision in decisions:
                     print(json.dumps(decision, sort_keys=True))
-                return 0 if all(d["decision"] == "emit" for d in decisions) else 2
+                # One-line summary on stderr: stdout stays pure JSONL
+                # for pipes, but a human in a terminal or CI log should
+                # not have to count lines to learn how many abstained.
+                emitted = sum(1 for d in decisions if d["decision"] == "emit")
+                print(
+                    f"decide: {len(decisions)} records, {emitted} emit, "
+                    f"{len(decisions) - emitted} abstain",
+                    file=sys.stderr,
+                )
+                return 0 if emitted == len(decisions) else 2
             record = {"score": args.score} if args.score is not None else {"probs": json.loads(args.probs)}
             decision = gate.decide_record(record)
             _print(decision, args.json)

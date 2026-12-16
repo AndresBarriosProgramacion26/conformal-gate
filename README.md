@@ -79,8 +79,10 @@ conformal-gate calibrate calibration.jsonl --alpha 0.1 --out gate.json
 conformal-gate decide --gate gate.json --score 0.97      # exit 0 = emit
 conformal-gate decide --gate gate.json --score 0.62      # exit 2 = abstain
 conformal-gate decide --gate gate.json --input live.jsonl  # batch: one JSON
-# decision per line; exit 0 if all emit, 2 if any abstains, 1 on input
-# error (with nothing partial on stdout)
+# decision per line on stdout (pure JSONL for pipes), a one-line
+# "decide: N records, E emit, A abstain" summary on stderr; exit 0 if all
+# emit, 2 if any abstains, 1 on input error (nothing partial on stdout,
+# no summary)
 judge-export | conformal-gate decide --gate gate.json --input -  # stdin,
 # JSONL/JSON/CSV sniffed; "-" works for every records input
 conformal-gate evaluate --gate gate.json --input heldout.jsonl \
@@ -194,7 +196,7 @@ any of those authors.
 python -m unittest discover -s tests
 ```
 
-53 deterministic tests, stdlib only: quantile rank math (including the
+55 deterministic tests, stdlib only: quantile rank math (including the
 too-small-calibration infinite threshold), emit/abstain in both modes
 with paired safe controls, hand-checked evaluation metrics, held-out
 coverage tracking alpha on seeded simulated data, shift warning firing

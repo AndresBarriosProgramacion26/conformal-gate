@@ -78,6 +78,9 @@ pip install .   # not on PyPI yet; install from source
 conformal-gate calibrate calibration.jsonl --alpha 0.1 --out gate.json
 conformal-gate decide --gate gate.json --score 0.97      # exit 0 = emit
 conformal-gate decide --gate gate.json --score 0.62      # exit 2 = abstain
+conformal-gate decide --gate gate.json --input live.jsonl  # batch: one JSON
+# decision per line; exit 0 if all emit, 2 if any abstains, 1 on input
+# error (with nothing partial on stdout)
 conformal-gate evaluate --gate gate.json --input heldout.jsonl \
     --min-coverage 0.88 --max-selective-error 0.15       # CI gate, exit 2 on failure
 conformal-gate check-shift --gate gate.json --input live.jsonl  # exit 2 on drift warning

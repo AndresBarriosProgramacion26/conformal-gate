@@ -3,6 +3,18 @@
 All notable changes to conformal-gate. Format follows Keep a Changelog;
 versions follow semver over the public API in `conformal_gate/__init__.py`.
 
+## [0.4.0] - 2026-12-15
+
+### Added
+- Batch decide: `conformal-gate decide --gate gate.json --input
+  records.jsonl` (JSONL/JSON/CSV via `load_records`) prints one JSON
+  decision per line, exit 0 if every record emits, 2 if any abstains,
+  1 on input error with nothing partial on stdout (all records are
+  decided before any output). Single-record `--score`/`--probs` mode
+  unchanged.
+- 5 new tests (43 total): batch all-emit / any-abstain exit codes, CSV
+  batch input, no partial stdout on error, empty input.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

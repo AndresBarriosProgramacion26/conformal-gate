@@ -33,12 +33,20 @@ def main(argv=None):
     p.add_argument("--alpha", type=float, default=0.1, help="target miscoverage (default 0.1)")
     p.add_argument("--out", required=True, help="where to write the gate JSON")
 
-    p = sub.add_parser("decide", help="emit or abstain on one record (exit 0 emit, 2 abstain)")
+    p = sub.add_parser(
+        "decide",
+        help="emit or abstain on one record, or a batch file (exit 0 emit, 2 abstain)",
+    )
     p.add_argument("--gate", required=True)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--score", type=float, help="P(answer is correct), score mode")
     group.add_argument("--probs", help='JSON object of label -> probability, probs mode')
-    p.add_argument("--json", action="store_true")
+    group.add_argument(
+        "--input",
+        help="JSONL/JSON/CSV records file: one JSON decision per line on stdout, "
+        "exit 0 if every record emits, 2 if any abstains",
+    )
+    p.add_argument("--json", action="store_true", help="single-record mode only; batch output is always JSONL")
 
     p = sub.add_parser("evaluate", help="empirical coverage / emit / selective error on labelled records")
     p.add_argument("--gate", required=True)
@@ -92,6 +100,16 @@ def main(argv=None):
             return 0
         gate = Gate.load(args.gate)
         if args.command == "decide":
+            if args.input is not None:
+                records = load_records(args.input)
+                if not records:
+                    raise ValueError(f"no records in {args.input}")
+                # Decide everything before printing: an input error must
+                # not leave partial JSONL on stdout for a pipe to consume.
+                decisions = [gate.decide_record(record) for record in records]
+                for decision in decisions:
+                    print(json.dumps(decision, sort_keys=True))
+                return 0 if all(d["decision"] == "emit" for d in decisions) else 2
             record = {"score": args.score} if args.score is not None else {"probs": json.loads(args.probs)}
             decision = gate.decide_record(record)
             _print(decision, args.json)

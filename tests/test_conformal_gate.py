@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import math
 import os
@@ -314,6 +316,59 @@ class CsvTests(unittest.TestCase):
                 cli_main(["calibrate", cal, "--alpha", "0.1", "--out", gate_path]), 0
             )
             self.assertTrue(os.path.exists(gate_path))
+
+
+class BatchDecideTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        cal = os.path.join(self.tmp.name, "cal.jsonl")
+        self.gate_path = os.path.join(self.tmp.name, "gate.json")
+        with open(cal, "w", encoding="utf-8") as fh:
+            for _ in range(50):
+                fh.write(json.dumps({"score": 0.95, "correct": True}) + "\n")
+                fh.write(json.dumps({"score": 0.55, "correct": False}) + "\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                cli_main(["calibrate", cal, "--alpha", "0.1", "--out", self.gate_path]), 0
+            )
+
+    def batch(self, name, text):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli_main(["decide", "--gate", self.gate_path, "--input", path])
+        return code, out.getvalue()
+
+    def test_all_emit_exit_zero_jsonl(self):
+        code, out = self.batch("in.jsonl", '{"score": 0.99}\n{"score": 0.98}\n')
+        self.assertEqual(code, 0)
+        decisions = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([d["decision"] for d in decisions], ["emit", "emit"])
+
+    def test_any_abstain_exit_two(self):
+        code, out = self.batch("in.jsonl", '{"score": 0.99}\n{"score": 0.5}\n')
+        self.assertEqual(code, 2)
+        decisions = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([d["decision"] for d in decisions], ["emit", "abstain"])
+
+    def test_csv_input(self):
+        code, out = self.batch("in.csv", "score,correct\n0.99,\n0.5,\n")
+        self.assertEqual(code, 2)
+        self.assertEqual(len(out.splitlines()), 2)
+
+    def test_input_error_exit_one_no_partial_stdout(self):
+        # Second record is out of range: nothing may reach stdout.
+        code, out = self.batch("in.jsonl", '{"score": 0.99}\n{"score": 2.0}\n')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+
+    def test_empty_input_exit_one(self):
+        code, out = self.batch("in.jsonl", "")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
 
 
 if __name__ == "__main__":
